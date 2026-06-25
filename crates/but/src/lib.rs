@@ -574,6 +574,18 @@ async fn match_subcommand(
                     )
                 }
                 #[cfg(feature = "legacy")]
+                Some(branch::Subcommands::Check { branch, goal }) => {
+                    let mut ctx = setup::init_ctx(
+                        &args,
+                        InitCtxOptions {
+                            background_sync: BackgroundSync::Enabled { silent: false },
+                            ..Default::default()
+                        },
+                        out,
+                    )?;
+                    command::legacy::branch::check(&mut ctx, out, branch, goal)
+                }
+                #[cfg(feature = "legacy")]
                 Some(branch::Subcommands::New {
                     branch_name,
                     anchor,

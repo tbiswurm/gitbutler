@@ -10,6 +10,8 @@ use crate::{
     utils::OutputChannel,
 };
 
+#[cfg(feature = "legacy")]
+mod check;
 mod json;
 mod list;
 mod show;
@@ -152,6 +154,16 @@ pub fn show_branches(
     check: bool,
 ) -> CliResult<()> {
     show::show(ctx, branch_arg, out, review, files, ai, check)
+}
+
+#[cfg(feature = "legacy")]
+pub fn check(
+    ctx: &mut but_ctx::Context,
+    out: &mut OutputChannel,
+    branch: CliIdArg,
+    goal: crate::args::branch::BranchCheckGoal,
+) -> CliResult<()> {
+    check::check(ctx, out, branch, goal)
 }
 
 #[expect(clippy::too_many_arguments)]

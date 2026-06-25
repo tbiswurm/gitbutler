@@ -15,6 +15,18 @@ pub enum IntegrationStrategy {
     PickRemote,
 }
 
+/// What the user is trying to do next with the branch, for `but branch check`.
+#[cfg(feature = "legacy")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum BranchCheckGoal {
+    /// Can I publish the committed branch history?
+    Push,
+    /// Would the reviewer see the complete branch work?
+    Pr,
+    /// Would someone else understand what is still loose in my workspace?
+    Handoff,
+}
+
 #[derive(Debug, clap::Parser)]
 pub struct Platform {
     #[clap(subcommand)]
@@ -132,6 +144,23 @@ pub enum Subcommands {
         /// Check if the branch merges cleanly into upstream and identify conflicting commits
         #[clap(long)]
         check: bool,
+    },
+
+    /// Check whether a branch is ready for a specific goal (push, pr, handoff).
+    ///
+    /// A read-only readiness report. Composes branch resolution, local commits,
+    /// conflicted commits, dirty assignments, and merge cleanliness into one
+    /// verdict (ok/warning/blocked/unknown). Report-only: exits 0 on any
+    /// produced report regardless of verdict; exits 1 only on repo/command error.
+    ///
+    #[cfg(feature = "legacy")]
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Check {
+        /// CLI ID or name of the branch to check
+        branch: CliIdArg,
+        /// What you are trying to do next with the branch (required)
+        #[clap(long, value_enum)]
+        goal: BranchCheckGoal,
     },
 
     /// Deprecated: use `but move` instead
