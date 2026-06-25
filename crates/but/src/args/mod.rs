@@ -232,6 +232,22 @@ pub enum Subcommands {
         verbose: bool,
     },
 
+    /// Explain what a CLI ID resolves to and what's safe to do next.
+    ///
+    /// Resolves the given CLI ID through the current workspace ID map and reports
+    /// the typed entity (branch, stack, commit, committed file, uncommitted file
+    /// or hunk, path prefix, or the unassigned area `zz`), where it lives, and a
+    /// few valid next commands. Ambiguous inputs list their candidates without
+    /// prompting; unresolvable inputs are reported plainly. `resolved`,
+    /// `ambiguous`, and `unresolvable` are all successful reports (exit 0).
+    ///
+    #[cfg(feature = "legacy")]
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    What {
+        /// The CLI ID to explain
+        id: String,
+    },
+
     /// Commit changes to a stack.
     ///
     /// The `but commit` command allows you to create a new commit

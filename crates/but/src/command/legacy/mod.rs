@@ -36,6 +36,8 @@ pub mod squash2;
 pub mod status;
 pub mod teardown;
 pub mod unapply;
+#[cfg(feature = "legacy")]
+pub mod what;
 pub(crate) mod workspace_target;
 pub mod worktree;
 

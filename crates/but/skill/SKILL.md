@@ -36,6 +36,9 @@ but status -fv
 
 # Details for one known branch or commit:
 but show <id>
+
+# Explain what a CLI ID resolves to and safe next commands:
+but what <id>
 ```
 
 Do not run plain `but status` and then `but status -fv` unless the compact output lacks file/hunk details needed for the task.
