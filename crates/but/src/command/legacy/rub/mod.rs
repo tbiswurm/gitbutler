@@ -6,12 +6,13 @@ use bstr::BStr;
 use but_api::commit::types::{
     CommitCreateResult, CommitMoveResult, CommitSquashResult, MoveChangesResult, UncommitResult,
 };
-use but_core::{DiffSpec, DryRun, ref_metadata::StackId, sync::RepoExclusive};
+use but_core::{DiffSpec, DryRun, RepositoryExt, ref_metadata::StackId, sync::RepoExclusive};
 use but_ctx::Context;
 use but_hunk_assignment::{HunkAssignment, HunkAssignmentRequest, HunkAssignmentTarget};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
 mod amend;
 mod assign;
+mod plan;
 pub(crate) mod squash;
 mod undo;
 pub(crate) use assign::branch_name_to_stack_id;
@@ -22,6 +23,7 @@ use gitbutler_oplog::{
 };
 use gix::refs::FullName;
 use nonempty::NonEmpty;
+use plan::{RubDryRunReport, RubEntity};
 
 use crate::{
     CliError, CliId, IdMap, bad_input,
@@ -953,6 +955,350 @@ impl<'a> RubOperation<'a> {
             RubOperation::StackToCommit(operation) => operation.execute(ctx, out),
         }
     }
+
+    /// The product-language operation name used in dry-run text and JSON.
+    ///
+    /// These names are tied 1:1 to the `route_operation` outcome variants, so
+    /// classification cannot drift from routing.
+    pub(crate) fn operation_name(&self) -> &'static str {
+        match self {
+            RubOperation::UnassignUncommitted(_) => "unassignHunks",
+            RubOperation::UncommittedToCommit(_) => "amendCommit",
+            RubOperation::UncommittedToBranch(_) => "assignHunks",
+            RubOperation::UncommittedToStack(_) => "assignHunks",
+            RubOperation::StackToUncommittedArea(_) => "unassignHunks",
+            RubOperation::StackToStack(_) => "reassignStack",
+            RubOperation::StackToBranch(_) => "reassignStack",
+            RubOperation::StackToCommit(_) => "amendCommit",
+            RubOperation::UncommittedAreaToCommit(_) => "amendCommit",
+            RubOperation::UncommittedAreaToBranch(_) => "assignHunks",
+            RubOperation::UncommittedAreaToStack(_) => "assignHunks",
+            RubOperation::CommitToUncommittedArea(_) => "uncommit",
+            RubOperation::CommitToStack(_) => "uncommit",
+            RubOperation::SquashCommits(_) => "squash",
+            RubOperation::MoveCommitToBranch(_) => "moveCommit",
+            RubOperation::BranchToUncommittedArea(_) => "unassignHunks",
+            RubOperation::BranchToStack(_) => "reassignStack",
+            RubOperation::BranchToCommit(_) => "amendCommit",
+            RubOperation::BranchToBranch(_) => "reassignStack",
+            RubOperation::CommittedFileToBranch(_) => "uncommit",
+            RubOperation::CommittedFileToCommit(_) => "moveCommittedFile",
+            RubOperation::CommittedFileToUncommittedArea(_) => "uncommit",
+        }
+    }
+
+    /// Whether this route rewrites commit history (vs. only reassigning hunks).
+    pub(crate) fn rewrites_history(&self) -> bool {
+        matches!(
+            self,
+            RubOperation::UncommittedToCommit(_)
+                | RubOperation::StackToCommit(_)
+                | RubOperation::UncommittedAreaToCommit(_)
+                | RubOperation::CommitToUncommittedArea(_)
+                | RubOperation::CommitToStack(_)
+                | RubOperation::SquashCommits(_)
+                | RubOperation::MoveCommitToBranch(_)
+                | RubOperation::BranchToCommit(_)
+                | RubOperation::CommittedFileToBranch(_)
+                | RubOperation::CommittedFileToCommit(_)
+                | RubOperation::CommittedFileToUncommittedArea(_)
+        )
+    }
+
+    /// Build a dry-run preview report for this operation.
+    ///
+    /// History-rewrite routes invoke the underlying `DryRun::Yes` API and
+    /// surface the REAL projected `replaced_commits`. Assignment-only routes
+    /// build a descriptive plan and call NO mutating assignment writer.
+    ///
+    /// `source` and `target` are the resolved [`CliId`]s the user passed; they
+    /// are used to populate the source/target entity descriptions.
+    pub(crate) fn dry_run_report(
+        &self,
+        ctx: &mut Context,
+        source: &CliId,
+        target: &CliId,
+    ) -> anyhow::Result<RubDryRunReport> {
+        let operation = self.operation_name();
+        let source_entity = entity_from_cli_id(source);
+        let target_entity = entity_from_cli_id(target);
+        let effect = self.effect_text(&source_entity, &target_entity);
+
+        if self.rewrites_history() {
+            let replaced_commits = self.dry_run_replaced_commits(ctx)?;
+            Ok(RubDryRunReport::history_rewrite(
+                operation,
+                source_entity,
+                target_entity,
+                effect,
+                replaced_commits,
+            ))
+        } else {
+            Ok(RubDryRunReport::assignment(
+                operation,
+                source_entity,
+                target_entity,
+                effect,
+            ))
+        }
+    }
+
+    /// Run the underlying history-rewrite API with `DryRun::Yes` and return the
+    /// projected `old_id -> new_id` mapping.
+    ///
+    /// This MUST only be called for history-rewrite routes. Assignment-only
+    /// routes have no rebase to simulate and would call a mutating writer.
+    fn dry_run_replaced_commits(
+        &self,
+        ctx: &mut Context,
+    ) -> anyhow::Result<std::collections::BTreeMap<gix::ObjectId, gix::ObjectId>> {
+        let dry = DryRun::Yes;
+        let workspace = match self {
+            RubOperation::UncommittedToCommit(op) => {
+                let changes = diff_specs_for_hunks(ctx, &op.hunk_assignments)?;
+                but_api::commit::amend::commit_amend(ctx, op.oid, changes, dry)?.workspace
+            }
+            RubOperation::StackToCommit(op) => {
+                let changes = changes_for_stack_assignment(ctx, Some(op.from))?;
+                but_api::commit::amend::commit_amend(ctx, op.to, changes, dry)?.workspace
+            }
+            RubOperation::UncommittedAreaToCommit(op) => {
+                let changes = changes_for_stack_assignment(ctx, None)?;
+                but_api::commit::amend::commit_amend(ctx, op.oid, changes, dry)?.workspace
+            }
+            RubOperation::BranchToCommit(op) => {
+                let stack_id = stack_id_for_branch_name(ctx, op.name)?;
+                let changes = changes_for_stack_assignment(ctx, stack_id)?;
+                but_api::commit::amend::commit_amend(ctx, op.oid, changes, dry)?.workspace
+            }
+            RubOperation::CommitToUncommittedArea(op) => {
+                but_api::commit::uncommit::commit_uncommit(
+                    ctx,
+                    op.commits.iter().copied().collect(),
+                    None,
+                    dry,
+                )?
+                .workspace
+            }
+            RubOperation::CommitToStack(op) => {
+                but_api::commit::uncommit::commit_uncommit(ctx, vec![op.oid], Some(op.stack), dry)?
+                    .workspace
+            }
+            RubOperation::SquashCommits(op) => {
+                but_api::commit::squash::commit_squash(
+                    ctx,
+                    op.sources.iter().copied().collect(),
+                    op.destination,
+                    op.how_to_combine_messages,
+                    dry,
+                )?
+                .workspace
+            }
+            RubOperation::MoveCommitToBranch(op) => {
+                let target_full_name = FullName::try_from(format!("refs/heads/{}", op.name))?;
+                but_api::commit::move_commit::commit_move(
+                    ctx,
+                    vec![op.oid],
+                    RelativeTo::Reference(target_full_name),
+                    InsertSide::Below,
+                    dry,
+                )?
+                .workspace
+            }
+            RubOperation::CommittedFileToBranch(op) => {
+                let stack_id = stack_id_for_branch_name(ctx, op.name)?;
+                let changes = file_changes_from_commit(ctx, op.commit_oid, op.path)?;
+                but_api::commit::uncommit::commit_uncommit_changes(
+                    ctx,
+                    op.commit_oid,
+                    changes,
+                    stack_id,
+                    dry,
+                )?
+                .workspace
+            }
+            RubOperation::CommittedFileToCommit(op) => {
+                let changes = file_changes_from_commit(ctx, op.commit_oid, op.path)?;
+                but_api::commit::move_changes::commit_move_changes_between(
+                    ctx,
+                    op.commit_oid,
+                    op.oid,
+                    changes,
+                    dry,
+                )?
+                .workspace
+            }
+            RubOperation::CommittedFileToUncommittedArea(op) => {
+                let changes = file_changes_from_commit(ctx, op.commit_oid, op.path)?;
+                but_api::commit::uncommit::commit_uncommit_changes(
+                    ctx,
+                    op.commit_oid,
+                    changes,
+                    None,
+                    dry,
+                )?
+                .workspace
+            }
+            // Assignment-only routes never reach here.
+            _ => anyhow::bail!("dry_run_replaced_commits called on a non-history-rewrite route"),
+        };
+        Ok(workspace.replaced_commits)
+    }
+
+    /// A one-line, human-readable description of what the operation would do.
+    fn effect_text(&self, source: &RubEntity, target: &RubEntity) -> String {
+        let no_history = "No history will be rewritten.";
+        match self {
+            RubOperation::UnassignUncommitted(_) => {
+                "Unassign the selected hunk(s) back to the uncommitted area. ".to_string()
+                    + no_history
+            }
+            RubOperation::UncommittedToCommit(_)
+            | RubOperation::StackToCommit(_)
+            | RubOperation::UncommittedAreaToCommit(_)
+            | RubOperation::BranchToCommit(_) => {
+                format!(
+                    "Amend the selected changes into {} and rewrite affected branch history.",
+                    target.short_label()
+                )
+            }
+            RubOperation::UncommittedToBranch(_)
+            | RubOperation::UncommittedAreaToBranch(_) => format!(
+                "Assign the selected hunk(s) to {}. {no_history}",
+                target.short_label()
+            ),
+            RubOperation::UncommittedToStack(_) | RubOperation::UncommittedAreaToStack(_) => {
+                format!(
+                    "Assign the selected hunk(s) to {}. {no_history}",
+                    target.short_label()
+                )
+            }
+            RubOperation::StackToUncommittedArea(_)
+            | RubOperation::BranchToUncommittedArea(_) => format!(
+                "Unassign all changes from {} back to the uncommitted area. {no_history}",
+                source.short_label()
+            ),
+            RubOperation::StackToStack(_)
+            | RubOperation::StackToBranch(_)
+            | RubOperation::BranchToStack(_)
+            | RubOperation::BranchToBranch(_) => format!(
+                "Reassign all changes from {} to {}. {no_history}",
+                source.short_label(),
+                target.short_label()
+            ),
+            RubOperation::CommitToUncommittedArea(_) => {
+                "Uncommit the selected commit(s), keeping their changes in the uncommitted area, and rewrite affected branch history.".to_string()
+            }
+            RubOperation::CommitToStack(_) => format!(
+                "Uncommit the selected commit, keeping its changes assigned to {}, and rewrite affected branch history.",
+                target.short_label()
+            ),
+            RubOperation::SquashCommits(_) => format!(
+                "Squash {} into {} and rewrite affected branch history.",
+                source.short_label(),
+                target.short_label()
+            ),
+            RubOperation::MoveCommitToBranch(_) => format!(
+                "Move {} to {} and rewrite affected branch history.",
+                source.short_label(),
+                target.short_label()
+            ),
+            RubOperation::CommittedFileToBranch(_) => format!(
+                "Uncommit the selected file from {} and keep its changes assigned to {}, rewriting affected branch history.",
+                source.short_label(),
+                target.short_label()
+            ),
+            RubOperation::CommittedFileToCommit(_) => format!(
+                "Move the selected file's changes from {} into {} and rewrite affected branch history.",
+                source.short_label(),
+                target.short_label()
+            ),
+            RubOperation::CommittedFileToUncommittedArea(_) => {
+                "Uncommit the selected file, keeping its changes in the uncommitted area, and rewrite affected branch history.".to_string()
+            }
+        }
+    }
+}
+
+/// Build a [`RubEntity`] description from a resolved [`CliId`].
+fn entity_from_cli_id(id: &CliId) -> RubEntity {
+    match id {
+        CliId::UncommittedHunkOrFile(uncommitted) => {
+            let path = uncommitted.hunk_assignments.first().path_bytes.to_string();
+            RubEntity {
+                cli_id: Some(uncommitted.id.clone()),
+                kind: "hunk".to_string(),
+                path: Some(path),
+                description: uncommitted.describe(),
+                ..Default::default()
+            }
+        }
+        CliId::PathPrefix {
+            id,
+            hunk_assignments,
+        } => {
+            let path = hunk_assignments.first().1.path_bytes.to_string();
+            RubEntity {
+                cli_id: Some(id.clone()),
+                kind: "hunk".to_string(),
+                path: Some(path),
+                description: "hunk(s)".to_string(),
+                ..Default::default()
+            }
+        }
+        CliId::CommittedFile {
+            commit_id,
+            path,
+            id,
+        } => RubEntity {
+            cli_id: Some(id.clone()),
+            kind: "committedFile".to_string(),
+            commit_id: Some(commit_id.to_string()),
+            path: Some(path.to_string()),
+            description: format!("{path} in commit"),
+            ..Default::default()
+        },
+        CliId::Branch { name, id, stack_id } => RubEntity {
+            cli_id: Some(id.clone()),
+            kind: "branch".to_string(),
+            branch: Some(name.clone()),
+            stack_id: stack_id.map(|s| s.to_string()),
+            description: format!("branch {name}"),
+            ..Default::default()
+        },
+        CliId::Commit { commit_id, id } => RubEntity {
+            cli_id: Some(id.clone()),
+            kind: "commit".to_string(),
+            commit_id: Some(commit_id.to_string()),
+            description: "commit".to_string(),
+            ..Default::default()
+        },
+        CliId::Uncommitted { id } => RubEntity {
+            cli_id: Some(id.clone()),
+            kind: "uncommitted".to_string(),
+            description: "the uncommitted area".to_string(),
+            ..Default::default()
+        },
+        CliId::Stack { id, stack_id } => RubEntity {
+            cli_id: Some(id.clone()),
+            kind: "stack".to_string(),
+            stack_id: Some(stack_id.to_string()),
+            description: "stack".to_string(),
+            ..Default::default()
+        },
+    }
+}
+
+/// Compute diff specs for the given selected hunk assignments (read-only).
+fn diff_specs_for_hunks(
+    ctx: &mut Context,
+    hunk_assignments: &NonEmpty<&HunkAssignment>,
+) -> anyhow::Result<Vec<DiffSpec>> {
+    let context_lines = ctx.settings.context_lines;
+    let (_guard, repo, ws, mut db) = ctx.workspace_and_db_mut()?;
+    let mut builder = DiffSpecBuilder::new(&mut db, &repo, &ws, context_lines);
+    builder.push_hunk_assignments(hunk_assignments.iter().copied().cloned())?;
+    Ok(builder.into_diff_specs())
 }
 
 fn hunk_assignments_from_uncommitted_sources<'a>(
@@ -1319,10 +1665,11 @@ pub(crate) fn handle(
     source_str: &str,
     target_str: &str,
     how_to_combine_messages: MessageCombinationStrategy,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     let id_map = IdMap::legacy_new_from_context(ctx, None)?;
     let (sources, target) = ids(ctx, &id_map, source_str, target_str, out)?;
-    handle_resolved(ctx, out, sources, target, how_to_combine_messages)
+    handle_resolved(ctx, out, sources, target, how_to_combine_messages, dry_run)
 }
 
 fn handle_resolved(
@@ -1331,7 +1678,29 @@ fn handle_resolved(
     sources: Vec<CliId>,
     target: CliId,
     how_to_combine_messages: MessageCombinationStrategy,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
+    // Multi-source semantics: normal execution performs per-source mutations,
+    // so the dry-run preview mirrors that exactly — one plan per source. We do
+    // NOT promote dry-run to a grouped route.
+    if dry_run {
+        // Collect every per-source plan, then emit them as a SINGLE document so
+        // a multi-source `--format json` invocation produces one parseable JSON
+        // value (an array) instead of concatenated top-level objects.
+        let mut reports = Vec::with_capacity(sources.len());
+        for source in &sources {
+            let Some(operation) =
+                route_operation(NonEmpty::new(source), &target, how_to_combine_messages)
+            else {
+                bail!(makes_no_sense_error(source, &target))
+            };
+            reports.push(operation.dry_run_report(ctx, source, &target)?);
+        }
+        let repo = ctx.repo.get()?.clone().for_commit_shortening();
+        plan::render_reports(out, &repo, &reports)?;
+        return Ok(());
+    }
+
     for source in sources {
         let Some(operation) =
             route_operation(NonEmpty::new(&source), &target, how_to_combine_messages)
@@ -1548,6 +1917,7 @@ pub(crate) fn handle_uncommit(
         source_str,
         "zz",
         MessageCombinationStrategy::KeepBoth,
+        false,
     )
 }
 
@@ -1757,6 +2127,7 @@ pub(crate) fn handle_stage(
         files,
         branch,
         MessageCombinationStrategy::KeepBoth,
+        false,
     )
 }
 
@@ -1930,6 +2301,7 @@ pub(crate) fn handle_unstage(
         file_or_hunk_str,
         "zz",
         MessageCombinationStrategy::KeepBoth,
+        false,
     )
 }
 

@@ -574,6 +574,13 @@ pub enum Subcommands {
         source: String,
         /// The target entity to combine with the source
         target: String,
+        /// Preview the operation and its blast radius without changing anything.
+        ///
+        /// Classifies the route `rub` would take and prints the projected effect
+        /// (for history rewrites, the resulting commit mapping). No refs, objects,
+        /// or oplog entries are written.
+        #[clap(long = "dry-run")]
+        dry_run: bool,
     },
 
     /// Amends changes into the appropriate commits where they belong.

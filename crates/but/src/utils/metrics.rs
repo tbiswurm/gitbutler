@@ -285,6 +285,10 @@ impl Subcommands {
                 push_prop(&mut props, "sourceKind", "commitOrBranch");
                 push_prop(&mut props, "targetKind", "commitOrBranchOrUnassigned");
             }
+            #[cfg(feature = "legacy")]
+            Subcommands::Rub { dry_run, .. } => {
+                push_prop(&mut props, "dryRun", *dry_run);
+            }
             Subcommands::Skill(skill::Platform { cmd }) => match cmd {
                 skill::Subcommands::Install { .. } => {}
                 skill::Subcommands::Check { update, .. } => {
