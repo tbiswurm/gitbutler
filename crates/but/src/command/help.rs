@@ -84,6 +84,8 @@ fn print_grouped_with_truncation(
                 SubcommandDiscriminant::Diff => Group::Inspection,
                 #[cfg(feature = "legacy")]
                 SubcommandDiscriminant::Show => Group::Inspection,
+                #[cfg(feature = "legacy")]
+                SubcommandDiscriminant::What => Group::Inspection,
 
                 #[cfg(feature = "legacy")]
                 SubcommandDiscriminant::Commit => Group::BranchingAndCommitting,
@@ -320,6 +322,7 @@ Inspection:
   status       Overview of the project workspace state
   diff         Displays the diff of changes in the repo
   show         Shows detailed information about a commit or branch
+  what         Explain what a CLI ID resolves to and what's safe to do next
 
 Branching and Committing:
   commit       Commit changes to a stack

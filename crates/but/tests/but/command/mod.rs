@@ -56,6 +56,8 @@ mod teardown;
 #[cfg(feature = "legacy")]
 mod undo;
 #[cfg(feature = "legacy")]
+mod what;
+#[cfg(feature = "legacy")]
 mod worktree;
 
 #[cfg(feature = "legacy")]

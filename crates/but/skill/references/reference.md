@@ -57,6 +57,17 @@ but diff <commit-id>    # Diff for specific commit
 
 **Hunk IDs:** For uncommitted changes, `but diff` shows each hunk with an ID (e.g., `e8`, `j0`). Pass these IDs to `but commit --changes` for fine-grained, hunk-level commits.
 
+### `but what <id>`
+
+Explain what a CLI ID resolves to, where it lives, and a few safe next commands. Read-only; never mutates.
+
+```bash
+but what <id>                # Explain a branch, stack, commit, committed/uncommitted file, hunk, path prefix, or `zz`
+but --format json what <id>  # Machine-readable (schemaVersion 1)
+```
+
+`resolved`, `ambiguous`, and `unresolvable` are all successful reports (exit 0) — branch on the JSON `status` field, not the exit code. Ambiguous input lists candidates instead of guessing; unresolvable means the ID is not in the current workspace ID map, so run `but status` for fresh IDs. Resolved JSON flattens the entity fields (`kind`, `cliId`, `commitId`, `branch`, `stackId`, `path`, `conflicted`, `suggestedCommands`) to the root object.
+
 ## Branching
 
 ### `but branch`
