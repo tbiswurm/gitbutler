@@ -39,6 +39,7 @@ pub enum CommandName {
     BranchDelete,
     BranchList,
     BranchShow,
+    BranchCheck,
     BranchUnapply,
     BranchApply,
     BranchUpdate,

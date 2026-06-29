@@ -130,6 +130,19 @@ but branch show <id> --check  # Check if branch merges cleanly into upstream
 but branch show <id> -r       # Fetch and display review information
 ```
 
+### `but branch check <branch> --goal <push|pr|handoff>`
+
+Read-only readiness report for a branch against your next action. Composes branch resolution, local commits, conflicted commits, dirty assignments, and merge cleanliness into one verdict. No fetches, forge calls, CI, hooks, prompts, or mutations.
+
+```bash
+but branch check <branch> --goal push     # Can the committed history publish?
+but branch check <branch> --goal pr       # Would a reviewer see the complete branch work?
+but branch check <branch> --goal handoff  # Would someone else understand what is still loose?
+but --format json branch check <branch> --goal pr   # Machine-readable (schemaVersion 1)
+```
+
+Checks resolve to `ok` / `warning` / `blocked` / `unknown`; only load-bearing checks set the verdict, ordered `blocked > unknown > warning > ok`. Remote freshness is always advisory `unknown` (local state cannot know it). `--goal` is required. Report-only: exits 0 for any produced report (read the verdict from stdout or the JSON `verdict` field); exits 1 only on repo/command error.
+
 ### `but pick <source> [target]`
 
 Cherry-pick commits from unapplied branches into applied branches.
