@@ -232,6 +232,13 @@ but rub <file-in-commit> <commit>  # Move file from one commit to another
 
 The core "rub two things together" operation. `zz` is a special target meaning "uncommitted" (no branch).
 
+**Preview with `--dry-run`:** Append `--dry-run` to any `but rub` to see the route it would take and its blast radius without changing anything — no refs, objects, or oplog entries are written. History-rewrite routes (amend, squash, move, uncommit) show the projected `old -> new` commit mapping; assignment-only routes describe the planned assignment. JSON (`--format json`, schemaVersion 1) carries `operation`, `operationKind` (`historyRewrite`|`assignment`), `source`, `target`, `rewritesHistory`, and (for history rewrites) `replacedCommits`.
+
+```bash
+but rub <commit> <commit> --dry-run   # Preview a squash + projected commit rewrites
+but rub <file> <branch> --dry-run     # Preview a hunk assignment (no history rewrite)
+```
+
 ### `but squash <commits>`
 
 Squash commits together. With explicit commit IDs, all commits except the last

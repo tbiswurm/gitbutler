@@ -827,10 +827,16 @@ async fn match_subcommand(
             .map_err(CliError::from)
         }
         #[cfg(feature = "legacy")]
-        Subcommands::Rub { source, target } => {
+        Subcommands::Rub {
+            source,
+            target,
+            dry_run,
+        } => {
             use but_workspace::commit::squash_commits::MessageCombinationStrategy;
 
-            let status_after = args.status_after;
+            // A dry run only previews; it must not run the mutation-style
+            // status-after output.
+            let status_after = args.status_after && !dry_run;
             let mut ctx = setup::init_ctx(
                 &args,
                 InitCtxOptions {
@@ -846,6 +852,7 @@ async fn match_subcommand(
                 &source,
                 &target,
                 MessageCombinationStrategy::KeepBoth,
+                dry_run,
             )
             .context("Rubbed the wrong way.")
             .emit_metrics(metrics_ctx);

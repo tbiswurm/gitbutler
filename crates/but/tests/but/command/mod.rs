@@ -44,6 +44,8 @@ mod reword;
 #[cfg(feature = "legacy")]
 mod rub;
 #[cfg(feature = "legacy")]
+mod rub_dry_run;
+#[cfg(feature = "legacy")]
 mod setup;
 mod skill;
 #[cfg(feature = "legacy")]

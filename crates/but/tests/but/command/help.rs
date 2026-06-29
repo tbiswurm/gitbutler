@@ -63,6 +63,12 @@ Arguments:
           The target entity to combine with the source
 
 Options:
+      --dry-run
+          Preview the operation and its blast radius without changing anything.
+          
+          Classifies the route rub would take and prints the projected effect (for history rewrites,
+          the resulting commit mapping). No refs, objects, or oplog entries are written.
+
       --format <FORMAT>
           Explicitly control how output should be formatted.
           
@@ -95,6 +101,7 @@ Arguments:
   <TARGET>  The target entity to combine with the source
 
 Options:
+      --dry-run          Preview the operation and its blast radius without changing anything
       --format <FORMAT>  Explicitly control how output should be formatted [env: BUT_OUTPUT_FORMAT=]
                          [default: human] [possible values: human, agent, shell, json, none]
   -h, --help             Print help (see more with '--help')
